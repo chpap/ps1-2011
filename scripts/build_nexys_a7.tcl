@@ -40,6 +40,13 @@ if {![file exists $rom]} {
     error "$rom is missing: run scripts/download_roms.sh and scripts/rom_to_mem.sh"
 }
 
+# Four words on a line. Files made before that was so have one
+set file [open $rom]
+if {[string length [string trim [gets $file]]] != 16} {
+    error "$rom is of an older version: run scripts/rom_to_mem.sh again"
+}
+close $file
+
 set cpu $repo/rtl/SPK286
 if {![file exists $cpu/rtl/spk286.sv]} {
     error "rtl/SPK286 is empty: run git submodule update --init"

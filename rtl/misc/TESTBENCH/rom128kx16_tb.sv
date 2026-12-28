@@ -37,7 +37,8 @@ module rom128kx16_tb;
 
     initial begin
         file = $fopen("rom128kx16_tb.mem", "w");
-        for (int i = 0; i < 131072; i++) $fdisplay(file, "%h", pattern(i));
+        for (int i = 0; i < 131072; i += 4)
+            $fdisplay(file, "%h%h%h%h", pattern(i + 3), pattern(i + 2), pattern(i + 1), pattern(i));
         $fclose(file);
         $readmemh("rom128kx16_tb.mem", dut.mem);
 
