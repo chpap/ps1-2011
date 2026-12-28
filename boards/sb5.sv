@@ -82,6 +82,16 @@ module sb5 #(
     //
     // Clock/calendar. It has 64 bytes, so bit 6 of the address does not count.
     //
+    // The Nexys A7 has no battery for it, so it starts as a machine that is already set up.
+    // With an empty one the BIOS stops at POST 6F (161, 162 and 163), and it also hides the
+    // type of the diskette drives from DOS, which then cannot read 1.44 MB diskettes. The
+    // BIOS fills in the drives and the size of the RAM by itself. It needs only a right
+    // check code, 32h and 33h over 10h to 31h (2367), which is A9 B8 for zeros, and the
+    // century in 37h. The date is 1 January 1990, a Monday, each time the FPGA is configured
+    //
+    localparam  logic   [1023:0]    SETTINGS = (1024'hA9 << (8 * 'h32)) |
+                                               (1024'hB8 << (8 * 'h33)) |
+                                               (1024'h19 << (8 * 'h37));
 
     wire            rtc_irq_n;
     wire    [7:0]   rtc_d;
@@ -90,7 +100,11 @@ module sb5 #(
 
     ds1287 #(
         .CLOCK_HZ       (CLOCK_HZ),
-        .XTAL_HZ        (RTC_XTAL_HZ)
+        .XTAL_HZ        (RTC_XTAL_HZ),
+        .SET_UP         (1'b1),
+        .RAM_START      (SETTINGS),
+        .YEAR           (8'h90),
+        .WEEKDAY        (8'h02)
     ) u_clock (
         .clock          (clock),
         .reset_n        (pwr_good),

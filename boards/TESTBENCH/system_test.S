@@ -257,9 +257,52 @@ step4:  STEP    0x04
         jne     fail1
 
         #
-        # 5: setup RAM and calendar
+        # 5: setup RAM and calendar. They start as set up: a good battery, no errors in
+        # 0Eh, and the check code of the BIOS (2385) over 10h to 31h
         #
         STEP    0x05
+        mov     al, 0x0D
+        call    cmos_read
+        cmp     al, 0x80
+        jne     fail1
+        mov     al, 0x0E
+        call    cmos_read
+        cmp     al, 0x00
+        jne     fail1
+        mov     al, 0x37
+        call    cmos_read
+        cmp     al, 0x19
+        jne     fail1
+        mov     dx, 0xFFFF
+        xor     ax, ax
+        mov     cl, 4
+        mov     bl, 0x10
+1:      mov     al, bl
+        call    cmos_read
+        xor     dh, al
+        mov     al, dh
+        rol     ax, cl
+        xor     dx, ax
+        rol     ax, 1
+        xchg    dh, dl
+        xor     dx, ax
+        ror     ax, cl
+        and     al, 0xE0
+        xor     dx, ax
+        ror     ax, 1
+        xor     dh, al
+        inc     bl
+        cmp     bl, 0x32
+        jne     1b
+        mov     al, 0x32
+        call    cmos_read
+        cmp     al, dh
+        jne     fail1
+        mov     al, 0x33
+        call    cmos_read
+        cmp     al, dl
+        jne     fail1
+
         mov     ax, 0x5A20
         call    cmos_write
         mov     ax, 0xC321

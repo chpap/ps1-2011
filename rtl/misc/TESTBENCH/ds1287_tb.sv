@@ -25,6 +25,14 @@ module ds1287_tb;
 
     ds1287 #(.CLOCK_HZ(SECOND), .XTAL_HZ(32768)) dut (.*);
 
+    // The same, but it starts as set up
+    wire    [7:0]   set_up_out;
+
+    ds1287 #(
+        .CLOCK_HZ(SECOND), .XTAL_HZ(32768),
+        .SET_UP(1'b1), .RAM_START(1024'hA5 << (8 * 'h32)), .YEAR(8'h90), .WEEKDAY(8'h02)
+    ) set_up (.ad_out(set_up_out), .ad_oe(), .irq_n(), .*);
+
     always #5 clock = ~clock;
 
     integer errors = 0;
@@ -99,7 +107,12 @@ module ds1287_tb;
         repeat (4) @(negedge clock);
         reset_n = 1'b1;
 
-        expect_reg(8'h0D, 8'h00, "VRT is off after power-up");
+        read(8'h32, value); check(set_up_out, 8'hA5, "set up: RAM");
+        read(8'h33, value); check(set_up_out, 8'h00, "set up: the rest of the RAM");
+        read(8'h09, value); check(set_up_out, 8'h90, "set up: year");
+        read(8'h06, value); check(set_up_out, 8'h02, "set up: weekday");
+        read(8'h0D, value); check(set_up_out, 8'h80, "set up: VRT");
+        check(value, 8'h00, "VRT is off after power-up");
         expect_reg(8'h0D, 8'h80, "VRT is on after a read");
 
         for (int i = 14; i < 128; i++) write(8'(i), 8'(i * 7 + 3));

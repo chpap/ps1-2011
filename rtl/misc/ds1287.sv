@@ -11,9 +11,11 @@
 //   0D     bit 7: battery is good    0E-7F  RAM
 //
 // Differences from the real part
-//   - There is no battery. The time starts at 1 January 1980, 00:00:00, and the
-//     RAM at zero, each time the FPGA is configured. bit 7 of register 0D (VRT)
-//     reads 0 until register 0D has been read once, so that software can tell.
+//   - There is no battery. The time starts at midnight on 1 January, and the RAM at
+//     zero, each time the FPGA is configured. bit 7 of register 0D (VRT) reads 0
+//     until register 0D has been read once, so that software can tell.
+//   - With SET_UP = 1 it starts like a part whose battery is good: VRT reads 1, and
+//     the RAM holds RAM_START, one byte for each address, address 0 at the right.
 //   - Daylight saving (DSE) is a bit without an effect, and there is no SQW pin.
 //   - The divider bits of register 0A run the clock only when they are 010, as on
 //     the real part, and hold it in reset for any other value.
@@ -24,7 +26,11 @@
 
 module ds1287 #(
     parameter   CLOCK_HZ    = 20_000_000,
-    parameter   XTAL_HZ     = 32_768        // A bench raises it to make time fly
+    parameter   XTAL_HZ     = 32_768,       // A bench raises it to make time fly
+    parameter   bit             SET_UP      = 1'b0,
+    parameter   logic [1023:0]  RAM_START   = '0,
+    parameter   logic [7:0]     YEAR        = 8'h80,    // BCD
+    parameter   logic [7:0]     WEEKDAY     = 8'h03     // of 1 January, Sunday = 1
 ) (
     input   logic           clock,
     input   logic           reset_n,        // pin 18, clears the interrupt enables
@@ -70,16 +76,16 @@ module ds1287 #(
     //
     logic   [7:0]   sec = 8'h00, min = 8'h00, hour = 8'h00;
     logic   [7:0]   sec_alarm = 8'h00, min_alarm = 8'h00, hour_alarm = 8'h00;
-    logic   [7:0]   weekday = 8'h03, day = 8'h01, month = 8'h01, year = 8'h80;
+    logic   [7:0]   weekday = WEEKDAY, day = 8'h01, month = 8'h01, year = YEAR;
     logic   [2:0]   divider = 3'b010;
     logic   [3:0]   rate = 4'h0;
     logic   [7:0]   control = 8'h02;
     logic           pf = 1'b0, af = 1'b0, uf = 1'b0;
-    logic           vrt = 1'b0;
+    logic           vrt = SET_UP;
     logic   [7:0]   ram [0:127];
 
     initial
-        for (int i = 0; i < 128; i++) ram[i] = 8'h00;
+        for (int i = 0; i < 128; i++) ram[i] = SET_UP ? RAM_START[8*i +: 8] : 8'h00;
 
     wire            set       = control[7];
     wire            binary    = control[2];
