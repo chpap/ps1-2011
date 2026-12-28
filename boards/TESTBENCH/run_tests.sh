@@ -69,10 +69,11 @@ fi
 # Benches of one part of the board. Their other sources
 declare -A PARTS=(
     [diskette]="boards/TESTBENCH/sd_card.sv boards/sb7.sv boards/sd_diskette.sv rtl/misc/i82077aa.sv"
+    [cpu_hold]="$(echo "$SOURCES" | grep -E 'SPK286|^ *\$' | tr '\n' ' ') rtl/misc/spk286_native.sv"
     [video]="boards/sb6.sv rtl/misc/ibm_vga.sv rtl/misc/video_ram.sv rtl/misc/imsg171.sv"
 )
 
-for name in diskette video; do
+for name in cpu_hold diskette video; do
     [[ "$name" == *"$FILTER"* ]] || continue
     dir=$BUILD_DIR/$name; log=$dir/run.log
     mkdir -p "$dir"
