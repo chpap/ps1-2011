@@ -31,6 +31,10 @@
 //     64 KB. The BIOS sets it in all modes and shows the low page, so it is the other way.
 //   - The BIOS never writes 102h of the VGA, so a reset wakes the VGA. It writes 3C3h only
 //     after it has set the first modes, so a reset enables the VGA too.
+//   - TR does not say how long a character takes from the memory to the screen. The syncs do
+//     not wait for it, so the picture is later than the registers say: two characters, and
+//     three for text, which has the font to read as well. The register values of the BIOS
+//     give the usual timing of each mode only with this.
 //   - The interrupt comes at the start of the vertical retrace (page 3-57), not at the end
 //     of the picture (page 3-73).
 //
@@ -679,6 +683,28 @@ module ibm_vga (
 
 
     //
+    // The picture is later than the syncs, by two characters or by three for text
+    //
+    logic   [9:0]   late    [0:26];
+    logic   [4:0]   late_by;
+
+    always_ff @(posedge dot_clock) begin
+        late_by <= ~text ? 5'd16 : eight_dots ? 5'd24 : 5'd27;
+        if (dot_on) begin
+            late[0] <= {flags[8][3:2], panned};
+            for (int i = 1; i < 27; i++)
+                late[i] <= late[i-1];
+        end
+    end
+
+    wire            late_show;
+    wire            late_blank_n;
+    wire    [7:0]   late_color;
+
+    assign  {late_show, late_blank_n, late_color} = late[late_by - 5'd1];
+
+
+    //
     // Palette. Its low four bits are the color itself in 256-color mode, twice
     //
     logic   [3:0]   low;
@@ -686,25 +712,26 @@ module ibm_vga (
     logic   [7:0]   looked_up;
 
     always_comb begin
-        low  = panned[3:0] ^ {~text & v_attr[0][3] & text_blink, 3'b000};
+        low  = late_color[3:0] ^ {~text & v_attr[0][3] & text_blink, 3'b000};
         low  = low         & v_attr[2][3:0];
-        high = panned[7:4] & v_attr[2][3:0];
+        high = late_color[7:4] & v_attr[2][3:0];
         if (v_attr[0][6])
-            looked_up = {v_palette[high][3:0], v_palette[panned[3:0] & v_attr[2][3:0]][3:0]};
+            looked_up = {v_palette[high][3:0], v_palette[late_color[3:0] & v_attr[2][3:0]][3:0]};
         else
             looked_up = {v_attr[4][3:2], v_attr[0][7] ? v_attr[4][1:0] : v_palette[low][5:4],
                          v_palette[low][3:0]};
     end
 
     always_ff @(posedge dot_clock) begin
-        p       <= (flags[8][3] & v_palette_on) ? looked_up : v_attr[1];
-        blank_n <= flags[8][2];
+        p       <= (late_show & v_palette_on) ? looked_up : v_attr[1];
+        blank_n <= late_blank_n;
         hsync   <= (flags[8][1] & v_crtc[23][7]) ^ v_misc[6];
         vsync   <= (flags[8][0] & v_crtc[23][7]) ^ v_misc[7];
     end
 
     always_ff @(posedge dot_clock) begin
-        status_blank   <= ~(h_show & v_show);
+        // With the picture, as the BIOS reads the monitor sense right after this goes low
+        status_blank   <= ~late_show;
         status_retrace <= v_sync;
         case (v_attr[2][5:4])
             2'd0:       status_video <= {p[2], p[0]};

@@ -149,7 +149,9 @@ module video_tb;
     // The monitor finds the picture by the syncs, as a real one does
     //
     logic   [17:0]  picture [0:479][0:719];
-    int             width, height, left, top;   // left and top: from the start of the sync
+    // left and top: from the start of the sync. left is the sync with the back porch of the
+    // usual timing, 96 + 48 dots for 640x480 and 108 + 54 for 720x400
+    int             width, height, left, top;
     bit             h_level, v_level;           // of the syncs, while on
     logic           prev_hsync = 1'b0, prev_vsync = 1'b0;
     int             x = 0, y = 0;
@@ -367,7 +369,7 @@ module video_tb;
             pair('h3C4, 2, 1 << m);
             for (int i = 0; i < 38400; i++) poke('hA0000 + i, data(i * 4 + m));
         end
-        shown = "mode_12"; width = 640; height = 480; left = 128; top = 525 - 490; v_level = 1'b0;
+        shown = "mode_12"; width = 640; height = 480; left = 144; top = 525 - 490; v_level = 1'b0;
         catch_picture(800, 525, shown);
         wrong = 0;
         for (int i = 0; i < 480; i++) for (int j = 0; j < 640; j++) begin
@@ -408,7 +410,7 @@ module video_tb;
         for (int i = 0; i < 65536; i++) poke('hA0000 + i, data(i));
         expect_mem('hA1235, data('h1235), "chain 4");
         expect_mem('hAABCD, data('hABCD), "chain 4, further up");
-        shown = "mode_13"; width = 640; height = 400; left = 128; top = 449 - 412; v_level = 1'b1;
+        shown = "mode_13"; width = 640; height = 400; left = 144; top = 449 - 412; v_level = 1'b1;
         catch_picture(800, 449, shown);
         wrong = 0;
         for (int i = 0; i < 400; i++) for (int j = 0; j < 640; j++)
@@ -421,7 +423,7 @@ module video_tb;
         set_mode(MODE_4);
         for (int i = 0; i < 16384; i++) poke('hB8000 + i, data(i));
         expect_mem('hB9235, data('h1235), "odd and even");
-        shown = "mode_4"; left = (50 - 43) * 16;
+        shown = "mode_4"; left = (50 - 43 + 2) * 16;
         catch_picture(800, 449, shown);
         wrong = 0;
         for (int i = 0; i < 400; i++) for (int j = 0; j < 640; j++) begin
@@ -444,7 +446,7 @@ module video_tb;
         expect_mem('hB8101, data('h101) & 'h7F, "text attribute");
         pair('h3D4, 'h0E, 0); pair('h3D4, 'h0F, 85);
         wait (dut.u_vga.frames[3] == 1'b1); wait (dut.u_vga.frames[3] == 1'b0);
-        shown = "mode_3"; width = 720; left = 135;
+        shown = "mode_3"; width = 720; left = 162;
         catch_picture(900, 449, shown);
         check_text(80, 1, 0, 85);
 
@@ -458,7 +460,7 @@ module video_tb;
         // 40 columns, where the sync is one character late
         set_mode(MODE_1);
         pair('h3D4, 'h0A, 'h20);
-        shown = "mode_1"; width = 720; left = (50 - 44) * 18;
+        shown = "mode_1"; width = 720; left = (50 - 44 + 3) * 18;
         catch_picture(900, 449, shown);
         check_text(40, 2, 0, -1);
 
