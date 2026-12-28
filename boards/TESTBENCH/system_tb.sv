@@ -2,8 +2,9 @@
 // System board of the PS/1 Model 2011 in nexys_a7_top, running system_test.S from the
 // ROM socket.
 //
-// This bench is the FPGA board, an adapter card, a printer and whatever is on the serial
-// port: it answers DMA, pulls IO CH CK and holds the 8042's A20 pin low, so that port 92h can be seen to work.
+// This bench is the FPGA board, an adapter card, a printer, an SD card with diskettes and
+// whatever is on the serial port: it answers DMA, pulls IO CH CK and holds the 8042's A20 pin
+// low, so that port 92h can be seen to work.
 //
 //   ./run_tests.sh system
 //
@@ -14,7 +15,7 @@ module system_tb;
 
     logic       clk100 = 1'b0;
     logic       button_n = 1'b1;
-    wire  [3:0] led;
+    wire  [5:0] led;
     wire  [7:0] an;
     wire        ca, cb, cc, cd, ce, cf, cg, dp, aud_pwm, aud_sd;
     integer     errors = 0;
@@ -37,6 +38,9 @@ module system_tb;
 
     nexys_a7_top #(
         .PWR_GOOD_BITS  (6),
+        .DISKETTE_BYTE_CLOCKS (20),
+        .DISKETTE_STEP_CLOCKS (200),
+        .SD_CLOCKS_PER_MS (100),
         .ROM_FILE       ("system_test.bin.mem"),
         .RTC_XTAL_HZ    (3_276_800)
     ) dut (
@@ -51,6 +55,13 @@ module system_tb;
         .MOUSE_DATA (mouse_data),
         .UART_TXD_IN(serial_to_board),
         .UART_RXD_OUT(serial_from_board),
+        .VGA_R(), .VGA_G(), .VGA_B(),
+        .VGA_HS     (vga_hs),
+        .VGA_VS     (vga_vs),
+        .SD_RESET   (sd_power_n),
+        .SD_SCK     (sd_sck),
+        .SD_CMD     (sd_mosi),
+        .SD_DAT     (sd_dat),
         .ddr2_dq(), .ddr2_dqs_p(), .ddr2_dqs_n(), .ddr2_addr(), .ddr2_ba(), .ddr2_ras_n(), .ddr2_cas_n(),
         .ddr2_we_n(), .ddr2_ck_p(), .ddr2_ck_n(), .ddr2_cke(), .ddr2_cs_n(), .ddr2_dm(), .ddr2_odt(),
         .AUD_PWM    (aud_pwm),
@@ -58,6 +69,20 @@ module system_tb;
     );
 
     always #5 clk100 = ~clk100;
+
+    //
+    // Diskettes on an SD card, and the monitor
+    //
+    wire            sd_power_n, sd_sck, sd_mosi, sd_miso;
+    tri1    [3:0]   sd_dat;
+    assign          sd_dat[0] = sd_miso;
+
+    sd_card media (.sd_cs_n(sd_dat[3]), .*);
+    initial media.make_card(0);
+
+    wire            vga_hs, vga_vs;
+    realtime        last_hs = 0, line_time = 0;
+    always @(posedge vga_hs) begin line_time = $realtime - last_hs; last_hs = $realtime; end
 
     //
     // Serial port at 115385 baud: returns each byte plus 1
@@ -113,7 +138,7 @@ module system_tb;
     // Adapter card
     //
     logic           prev_iow_n = 1'b1;
-    logic           card_from_card = 1'b0;  // channel 2: card to memory
+    logic           card_from_card = 1'b0;  // channel 3: card to memory
     integer         card_left = 0;          // transfers still to ask for
     logic           card_words = 1'b0;
     logic [7:0]     card_next = 8'h40;
@@ -127,7 +152,7 @@ module system_tb;
     integer         tc_count = 0;
     logic           prev_tc = 1'b0;
 
-    wire            dack = dut.dack_n[2] & dut.dack_n[5];
+    wire            dack = dut.dack_n[3] & dut.dack_n[5];
 
     always @(posedge clock) begin
         prev_iow_n   <= dut.cpu_iow_n;
@@ -149,7 +174,7 @@ module system_tb;
 
         // DRQ drops at DACK, and comes back once that transfer is over
         card_drq <= 8'h00;
-        if (card_left > 0 && dack && prev_dack) card_drq[card_words ? 5 : 2] <= 1'b1;
+        if (card_left > 0 && dack && prev_dack) card_drq[card_words ? 5 : 3] <= 1'b1;
 
         if (dut.aen & ~dut.dma_iow_n) card_seen <= dut.sd[7:0];
 
@@ -194,7 +219,8 @@ module system_tb;
     always @(negedge clock) begin
         if ($countones(cpu_commands) > 1) check($countones(cpu_commands), 1, "CPU commands at once");
         if (dut.aen && command) check(1, 0, "CPU command during DMA");
-        if ($countones({dut.sb1_sd_oe, dut.sb3_sd_oe, dut.sb4_sd_oe, dut.sb5_sd_oe, card_oe}) > 1 && ~dut.aen)
+        if ($countones({dut.sb1_sd_oe, dut.sb3_sd_oe, dut.sb4_sd_oe, dut.sb5_sd_oe,
+                         dut.sb6_sd_oe, dut.sb7_sd_oe, card_oe}) > 1 && ~dut.aen)
             check(1, 0, "two drivers on the data bus");
         if (command && prev_command) check(dut.sa, prev_sa, "address during a command");
         prev_command = command;
@@ -275,7 +301,9 @@ module system_tb;
         check(rom_min, 6, "clocks of a ROM command, two wait states");
         check(empty_min, 9, "clocks of the first byte of a word from empty memory, four wait states");
         check(io_min, 9, "clocks of the first byte of a word I/O cycle, four wait states");
-        check(tc_count, 3, "terminal counts");
+        check(tc_count, 5, "terminal counts");
+        check(line_time > 31_600 && line_time < 31_900, 1, "time of a line of the picture, 31.7 us");
+        check(media.errors, 0, "errors that the SD card saw");
         check(cpu_resets, 2, "CPU resets by shutdown and the 8042");
         check(strobes, 1, "strobes of the parallel port");
         check(keyboard.last_received, 8'hFF, "byte that the keyboard got");

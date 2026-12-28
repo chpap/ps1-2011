@@ -6,7 +6,9 @@
 //     0.24 s   03   both halves of the BIOS ROM have the right checksum
 //     0.24 s   05   the setup registers 94h and 102h-105h hold what POST writes
 //     0.24 s   07   timer 1 and the DMA registers have passed
-// What comes after that is still to be written down. The VGA is not here yet.
+//     2.07 s   40
+// What comes after that is still to be written down. These are from before the VGA and the
+// diskette were there.
 //
 //   ./run_bios_tb.sh [milliseconds]
 //
@@ -16,7 +18,7 @@
 module bios_tb;
 
     logic       clk100 = 1'b0;
-    wire  [3:0] led;
+    wire  [5:0] led;
     integer     limit_ms = 100;
 
     //
@@ -35,6 +37,14 @@ module bios_tb;
     ps2_device #(.MOUSE(1)) mouse (
         .clock_in(mouse_clk), .data_in(mouse_data), .clock_low(ms_clock_low), .data_low(ms_data_low));
 
+    // Diskettes on an SD card
+    wire            sd_power_n, sd_sck, sd_mosi, sd_miso;
+    tri1    [3:0]   sd_dat;
+    assign          sd_dat[0] = sd_miso;
+
+    sd_card media (.sd_cs_n(sd_dat[3]), .*);
+    initial media.make_card(0);
+
     nexys_a7_top #(
         .PWR_GOOD_BITS  (6),
         .ROM_FILE       ("bios.mem"),
@@ -43,6 +53,13 @@ module bios_tb;
         .CLK100MHZ  (clk100),
         .CPU_RESETN (1'b1),
         .LED        (led),
+        .VGA_R(), .VGA_G(), .VGA_B(),
+        .VGA_HS     (),
+        .VGA_VS     (),
+        .SD_RESET   (sd_power_n),
+        .SD_SCK     (sd_sck),
+        .SD_CMD     (sd_mosi),
+        .SD_DAT     (sd_dat),
         .ddr2_dq(), .ddr2_dqs_p(), .ddr2_dqs_n(), .ddr2_addr(), .ddr2_ba(), .ddr2_ras_n(), .ddr2_cas_n(),
         .ddr2_we_n(), .ddr2_ck_p(), .ddr2_ck_n(), .ddr2_cke(), .ddr2_cs_n(), .ddr2_dm(), .ddr2_odt(),
         .PS2_CLK    (ps2_clk),
@@ -100,6 +117,7 @@ module bios_tb;
         void'($value$plusargs("ms=%d", limit_ms));
         for (int i = 0; i < limit_ms; i++) begin
             #1_000_000;
+            $fflush;
         end
         $display("%9.1f us  stopped here, last fetch %06X, POST code %02X, halted %b",
                  $realtime / 1000.0, fetch_a, dut.post_code, led[1]);

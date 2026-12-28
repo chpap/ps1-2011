@@ -58,13 +58,30 @@ if [[ system == *"$FILTER"* ]]; then
             && objcopy -O binary -j .text "$dir/system_test.o" "$dir/upper.bin" \
             && { printf '\x3c\xc3'; head -c 131070 /dev/zero; printf '\x5a\xa5'; head -c 65534 /dev/zero; cat "$dir/upper.bin"; } > "$dir/system_test.bin" \
             && bash scripts/rom_to_mem.sh "$dir/system_test.bin" \
-            && verilator --binary --timing -j 2 -O0 -Wno-fatal -Wno-lint -Wno-style $INCLUDES \
+            && verilator --binary --timing -j 4 -O0 -CFLAGS -O1 -Wno-fatal -Wno-lint -Wno-style $INCLUDES \
                  --top-module system_tb --Mdir "$dir/obj" -o system_tb \
-                 boards/TESTBENCH/system_tb.sv boards/TESTBENCH/ps2_device.sv boards/TESTBENCH/xilinx_stubs.sv $SOURCES; } > "$log" 2>&1; then
+                 boards/TESTBENCH/system_tb.sv boards/TESTBENCH/ps2_device.sv boards/TESTBENCH/sd_card.sv boards/TESTBENCH/xilinx_stubs.sv $SOURCES; } > "$log" 2>&1; then
         (cd "$dir" && timeout 600 obj/system_tb) > "$log" 2>&1
     fi
     report system "$log"
 fi
+
+# Benches of one part of the board. Their other sources
+declare -A PARTS=(
+    [diskette]="boards/TESTBENCH/sd_card.sv boards/sb7.sv boards/sd_diskette.sv rtl/misc/i82077aa.sv"
+    [video]="boards/sb6.sv rtl/misc/ibm_vga.sv rtl/misc/video_ram.sv rtl/misc/imsg171.sv"
+)
+
+for name in diskette video; do
+    [[ "$name" == *"$FILTER"* ]] || continue
+    dir=$BUILD_DIR/$name; log=$dir/run.log
+    mkdir -p "$dir"
+    # shellcheck disable=SC2086
+    { verilator --binary --timing -j 2 -O3 -CFLAGS -O2 -Wno-fatal -Wno-lint -Wno-style --top-module "${name}_tb" \
+          --Mdir "$dir/obj" -o "${name}_tb" "boards/TESTBENCH/${name}_tb.sv" ${PARTS[$name]} \
+          && (cd "$dir" && timeout 300 "obj/${name}_tb"); } > "$log" 2>&1
+    report "$name" "$log"
+done
 
 if [[ ddr2_ram == *"$FILTER"* ]]; then
     dir=$BUILD_DIR/ddr2_ram; log=$dir/run.log
