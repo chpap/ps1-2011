@@ -29,7 +29,8 @@
 // Where TR is wrong or not clear
 //   - It says that bit 5 of the miscellaneous output register = 1 selects the high page of
 //     64 KB. The BIOS sets it in all modes and shows the low page, so it is the other way.
-//   - The BIOS never writes 102h of the VGA, so a reset wakes the VGA.
+//   - The BIOS never writes 102h of the VGA, so a reset wakes the VGA. It writes 3C3h only
+//     after it has set the first modes, so a reset enables the VGA too.
 //   - The interrupt comes at the start of the vertical retrace (page 3-57), not at the end
 //     of the picture (page 3-73).
 //
@@ -123,7 +124,7 @@ module ibm_vga (
     always_ff @(posedge clock) begin
         if (reset) begin
             awake      <= 1'b1;
-            enable     <= 1'b0;
+            enable     <= 1'b1;
             misc       <= 8'h00;
             seq_index  <= '0;
             crtc_index <= '0;

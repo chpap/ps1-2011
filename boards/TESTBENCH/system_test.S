@@ -757,12 +757,19 @@ step15: STEP    0x15
         cli
 
         #
-        # 16: the video: off, on, asleep, its memory by bytes and words, and that it is 8
+        # 16: the video: on, off, on, asleep, its memory by bytes and words, and that it is 8
         # bits wide. The bench looks for the syncs
         #
         STEP    0x16
         mov     ax, 0xA000
         mov     es, ax
+        mov     dx, 0x3CC
+        in      al, dx
+        cmp     al, 0x00                # a reset leaves it on
+        jne     fail6
+        mov     dx, 0x3C3
+        mov     al, 0
+        out     dx, al
         mov     dx, 0x3CC
         in      al, dx
         cmp     al, 0xFF                # not enabled
