@@ -269,6 +269,10 @@ step4:  STEP    0x04
         call    cmos_read
         cmp     al, 0x00
         jne     fail1
+        mov     al, 0x2E                # a diskette starts before the ROM
+        call    cmos_read
+        cmp     al, 0x01
+        jne     fail1
         mov     al, 0x37
         call    cmos_read
         cmp     al, 0x19
