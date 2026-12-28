@@ -243,10 +243,15 @@ module video_tb;
         //
         // Enable, and the sleep bit of the setup
         //
-        expect_in('h3C3, 0, "disabled after a reset");
+        // The BIOS sets modes before it writes 3C3h for the first time
+        expect_in('h3C3, 1, "enabled after a reset");
+        expect_in('h3CC, 0, "miscellaneous output after a reset");
+        out('h3C2, 'h67);
+        expect_in('h3CC, 'h67, "a mode set before the first write to 3C3h");
+        out('h3C3, 0);
         expect_in('h3CC, -1, "no answer while disabled");
         out('h3C3, 1);
-        expect_in('h3CC, 0, "miscellaneous output after a reset");
+        expect_in('h3CC, 'h67, "disabling keeps the registers");
         expect_in('h102, -1, "102h without setup");
         setup_n = 1'b0;
         expect_in('h102, 1, "awake");
