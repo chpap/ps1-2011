@@ -85,12 +85,17 @@ module sb5 #(
     // The Nexys A7 has no battery for it, so it starts as a machine that is already set up.
     // With an empty one the BIOS stops at POST 6F (161, 162 and 163), and it also hides the
     // type of the diskette drives from DOS, which then cannot read 1.44 MB diskettes. The
-    // BIOS fills in the drives and the size of the RAM by itself. It needs only a right
-    // check code, 32h and 33h over 10h to 31h (2367), which is A9 B8 for zeros, and the
-    // century in 37h. The date is 1 January 1990, a Monday, each time the FPGA is configured
+    // BIOS fills in the drives and the size of the RAM by itself. It needs a right check
+    // code, 32h and 33h over 10h to 31h (2367), and the century in 37h.
     //
-    localparam  logic   [1023:0]    SETTINGS = (1024'hA9 << (8 * 'h32)) |
-                                               (1024'hB8 << (8 * 'h33)) |
+    // 2Eh is the start order. With 0 in its bits 1-0 the BIOS always starts the DOS in the
+    // ROM. With 1 it first tries a diskette with a system on it (30FA to 3342).
+    //
+    // The date is 1 January 1990, a Monday, each time the FPGA is configured
+    //
+    localparam  logic   [1023:0]    SETTINGS = (1024'h01 << (8 * 'h2E)) |
+                                               (1024'hDF << (8 * 'h32)) |
+                                               (1024'h0C << (8 * 'h33)) |
                                                (1024'h19 << (8 * 'h37));
 
     wire            rtc_irq_n;
