@@ -66,6 +66,14 @@ set_property include_dirs [list $kf/KF8237/HDL $kf/KF8253/HDL $kf/KF8259/HDL] \
     [current_fileset]
 set_property top nexys_a7_top [current_fileset]
 
+# The A7-50T has too little block RAM for the ROM and the video memory together
+if {$mode eq "50t"} {
+    set_property generic {VIDEO=0} [current_fileset]
+    puts "WARNING: no VGA in this build, as the A7-50T has too little block RAM"
+} else {
+    add_files -fileset constrs_1 -norecurse $repo/boards/nexys_a7_video.xdc
+}
+
 # Start a run, and stop here if it fails
 proc run {name what args} {
     global build

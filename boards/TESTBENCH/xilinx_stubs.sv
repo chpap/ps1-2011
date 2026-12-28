@@ -4,14 +4,16 @@
 
 `timescale 1ns/1ps
 
-// Only as good as the benches need. The frequency of CLKOUT0 follows the
+// Only as good as the benches need. The frequencies of CLKOUT0, 2 and 3 follow the
 // parameters that the top file sets.
 module MMCME2_BASE #(
     parameter real  CLKIN1_PERIOD       = 0.0,
     parameter       DIVCLK_DIVIDE       = 1,
     parameter real  CLKFBOUT_MULT_F     = 5.0,
     parameter real  CLKOUT0_DIVIDE_F    = 1.0,
-    parameter       CLKOUT1_DIVIDE      = 1
+    parameter       CLKOUT1_DIVIDE      = 1,
+    parameter       CLKOUT2_DIVIDE      = 1,
+    parameter       CLKOUT3_DIVIDE      = 1
 ) (
     input   CLKIN1, CLKFBIN, PWRDWN, RST,
     output  CLKFBOUT, CLKFBOUTB,
@@ -20,18 +22,31 @@ module MMCME2_BASE #(
     output  LOCKED
 );
     reg     out0 = 1'b0;
+    reg     out2 = 1'b0;
+    reg     out3 = 1'b0;
     reg     lock = 1'b0;
 
-    always #(CLKIN1_PERIOD * DIVCLK_DIVIDE * CLKOUT0_DIVIDE_F / CLKFBOUT_MULT_F / 2.0) out0 = ~out0;
+    localparam real HALF_VCO = CLKIN1_PERIOD * DIVCLK_DIVIDE / CLKFBOUT_MULT_F / 2.0;
+
+    always #(HALF_VCO * CLKOUT0_DIVIDE_F) out0 = ~out0;
+    always #(HALF_VCO * CLKOUT2_DIVIDE)   out2 = ~out2;
+    always #(HALF_VCO * CLKOUT3_DIVIDE)   out3 = ~out3;
     initial #500 lock = 1'b1;
 
     assign  CLKOUT0  = out0;
+    assign  CLKOUT2  = out2;
+    assign  CLKOUT3  = out3;
     assign  CLKFBOUT = CLKIN1;
     assign  LOCKED   = lock;
 endmodule
 
 module BUFG (input I, output O);
     assign O = I;
+endmodule
+
+// The real one switches without a short pulse. This one may make one.
+module BUFGMUX (input I0, I1, S, output O);
+    assign O = S ? I1 : I0;
 endmodule
 
 // The memory controller, as far as ddr2_ram.sv can tell: its clock, 16 MB of memory,

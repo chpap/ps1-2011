@@ -96,6 +96,9 @@ module sb4 (
     output  wire    [1:0]   parallel_select,
     output  wire            parallel_extended,
 
+    // VGA setup, for sb6
+    output  wire            vga_setup_n,
+
     // The fixed disk controller was addressed. For port 91h
     input   wire            card_selected,
 
@@ -235,6 +238,7 @@ module sb4 (
         end
     end
 
+    assign  vga_setup_n         = setup_n[0];
     assign  serial_on           = setup_102[0] & setup_102[2];
     assign  parallel_on         = setup_102[0] & setup_102[4];
     assign  parallel_select     = setup_102[6:5];

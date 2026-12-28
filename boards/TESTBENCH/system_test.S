@@ -17,6 +17,8 @@
         .equ    KEY_COUNT, 0x050E
         .equ    SERIAL, 0x0512          # RAM: byte from the serial port, and 1 if there is one
         .equ    PRINTER, 0x0514
+        .equ    DISKETTE, 0x0516        # RAM: interrupts of the diskette controller
+        .equ    SECTOR, 0x3000          # RAM: a sector from the diskette
         .equ    BUFFER, 0x1001          # an odd address on purpose
 
         .macro  STEP n
@@ -451,8 +453,8 @@ step7:  STEP    0x07
         out     0x70, al
 
         #
-        # 9: DMA. The bench is an adapter card. A write to port 2F1h starts channel 2
-        # to memory, 2F2h channel 2 from memory, 2F3h channel 5 to memory. It sends
+        # 9: DMA. The bench is an adapter card. A write to port 2F1h starts channel 3
+        # to memory, 2F2h channel 3 from memory, 2F3h channel 5 to memory. It sends
         # 40h, 41h... and wants the same back.
         #
         STEP    0x09
@@ -462,8 +464,8 @@ step7:  STEP    0x07
         out     0xD4, al
 
         mov     cx, 7
-        mov     al, 0x46                # channel 2, single, to memory
-        call    dma_2
+        mov     al, 0x47                # channel 3, single, to memory
+        call    dma_3
         mov     dx, 0x2F1
         out     dx, al
         call    dma_wait
@@ -476,8 +478,8 @@ step7:  STEP    0x07
         inc     ah
         loop    1b
 
-        mov     al, 0x4A                # and back
-        call    dma_2
+        mov     al, 0x4B                # and back
+        call    dma_3
         mov     dx, 0x2F2
         out     dx, al
         call    dma_wait
@@ -754,10 +756,254 @@ step15: STEP    0x15
         jne     fail5
         cli
 
-        STEP    0xAA
+        #
+        # 16: the video: off, on, asleep, its memory by bytes and words, and that it is 8
+        # bits wide. The bench looks for the syncs
+        #
+        STEP    0x16
+        mov     ax, 0xA000
+        mov     es, ax
+        mov     dx, 0x3CC
+        in      al, dx
+        cmp     al, 0xFF                # not enabled
+        jne     fail6
+        mov     dx, 0x3C3
+        mov     al, 1
+        out     dx, al
+        mov     al, 0x80                # setup of the VGA only
+        out     0x94, al
+        mov     dx, 0x102
+        in      al, dx
+        cmp     al, 0x01
+        jne     fail6
+        mov     al, 0xA0
+        out     0x94, al
+        mov     dx, 0x3C2
+        mov     al, 0x67
+        out     dx, al
+        mov     dx, 0x3C4
+        mov     ax, 0x0300
+        out     dx, ax
+        mov     ax, 0x0F02
+        out     dx, ax
+        mov     ax, 0x0604
+        out     dx, ax
+        mov     dx, 0x3CE
+        mov     ax, 0x0506
+        out     dx, ax
+        mov     ax, 0xFF08
+        out     dx, ax
+        mov     word ptr es:[0], 0x1234
+        mov     word ptr es:[0xFFFE], 0x5678
+        mov     byte ptr es:[1], 0x9A
+        cmp     word ptr es:[0], 0x9A34
+        jne     fail6
+        cmp     word ptr es:[0xFFFE], 0x5678
+        jne     fail6
+        mov     dx, 0x3C8               # one color of the DAC
+        mov     al, 0x40
+        out     dx, al
+        inc     dx
+        mov     al, 0x15
+        out     dx, al
+        mov     al, 0x2A
+        out     dx, al
+        mov     al, 0x3F
+        out     dx, al
+        mov     dx, 0x3C7
+        mov     al, 0x40
+        out     dx, al
+        mov     dx, 0x3C9
+        in      al, dx
+        in      al, dx
+        cmp     al, 0x2A
+        jne     fail6
+        mov     dx, 0x3D4               # syncs like those of 80 x 25 text
+        mov     si, offset crtc_table
+        mov     cx, 25
+        sub     ax, ax
+1:      mov     ah, cs:[si]
+        inc     si
+        out     dx, ax
+        inc     al
+        loop    1b
+        jmp     step17
+fail6:  jmp     fail
+
+        #
+        # 17: the diskette: reset, recalibrate, and the first sector over DMA into RAM and
+        # into the video memory
+        #
+step17: STEP    0x17
+        mov     word ptr [0x0E*4], offset diskette_int
+        mov     word ptr [0x0E*4+2], ROM_SEG
+        mov     word ptr [DISKETTE], 0
+        mov     al, 0xBF
+        out     0x21, al
+        sti
+        mov     dx, 0x3F2
+        mov     al, 0x18
+        out     dx, al
+        mov     al, 0x1C
+        out     dx, al
+        call    wait_diskette
+        mov     al, 0x08                # sense interrupt status
+        call    fdc_write
+        call    fdc_read
+        cmp     al, 0xC0
+        jne     fail6
+        call    fdc_read
+        mov     dx, 0x3F7
+        mov     al, 0
+        out     dx, al
+1:      in      al, dx                  # until the SD card is there: steps clear the change
+        test    al, 0x80
+        jnz     2f
+        mov     al, 0x0F
+        call    fdc_write
+        mov     al, 0
+        call    fdc_write
+        mov     al, 1
+        call    fdc_write
+        call    wait_diskette
+        mov     al, 0x08
+        call    fdc_write
+        call    fdc_read
+        call    fdc_read
+        mov     al, 0x07
+        call    fdc_write
+        mov     al, 0
+        call    fdc_write
+        call    wait_diskette
+        mov     al, 0x08
+        call    fdc_write
+        call    fdc_read
+        call    fdc_read
+        mov     dx, 0x3F7
+        jmp     1b
+2:      sub     bl, bl                  # page 0
+        mov     bp, SECTOR
+        call    read_sector
+        mov     si, SECTOR
+        call    sector_sum
+        mov     bx, ax
+        cmp     ax, 0
+        je      fail7
+        push    bx
+        mov     bl, 0x0A                # page A, the video memory
+        mov     bp, 0x4000
+        call    read_sector
+        mov     ax, 0xA000
+        mov     ds, ax
+        mov     si, 0x4000
+        call    sector_sum
+        sub     bx, bx
+        mov     ds, bx
+        pop     bx
+        cmp     ax, bx
+        jne     fail7
+        cli
+        jmp     done
+fail7:  jmp     fail
+
+done:   STEP    0xAA
         hlt
         jmp     fail4
 
+
+        # The first sector of drive A to BP in page BL
+read_sector:
+        mov     al, 0x46
+        out     0x0B, al
+        out     0x0C, al
+        mov     ax, bp
+        out     0x04, al
+        mov     al, ah
+        out     0x04, al
+        mov     al, bl
+        out     0x81, al
+        mov     al, 0xFF
+        out     0x05, al
+        mov     al, 0x01
+        out     0x05, al
+        mov     al, 0x02
+        out     0x0A, al
+        mov     si, offset read_command
+        mov     cx, 9
+1:      mov     al, cs:[si]
+        inc     si
+        call    fdc_write
+        loop    1b
+        call    wait_diskette
+        call    fdc_read
+        mov     ah, al
+        mov     cx, 6
+1:      call    fdc_read
+        loop    1b
+        cmp     ah, 0
+        jne     fail7
+        ret
+
+        # Of the 512 bytes at DS:SI, in AX, with the place of each byte in it
+sector_sum:
+        sub     ax, ax
+        mov     cx, 512
+1:      rol     ax, 1
+        add     al, [si]
+        inc     si
+        loop    1b
+        ret
+
+wait_diskette:
+        push    cx
+        sub     cx, cx
+1:      cmp     word ptr ss:[DISKETTE], 0
+        loope   1b
+        je      fail7
+        mov     word ptr ss:[DISKETTE], 0
+        pop     cx
+        ret
+
+fdc_write:
+        push    dx
+        push    ax
+        mov     dx, 0x3F4
+1:      in      al, dx
+        and     al, 0xC0
+        cmp     al, 0x80
+        jne     1b
+        pop     ax
+        inc     dx
+        out     dx, al
+        pop     dx
+        ret
+
+fdc_read:
+        push    dx
+        mov     dx, 0x3F4
+1:      in      al, dx
+        and     al, 0xC0
+        cmp     al, 0xC0
+        jne     1b
+        inc     dx
+        in      al, dx
+        pop     dx
+        ret
+
+diskette_int:
+        push    ax
+        inc     word ptr ss:[DISKETTE]
+        mov     al, 0x20
+        out     0x20, al
+        pop     ax
+        iret
+
+read_command:
+        .byte   0xE6, 0, 0, 0, 1, 2, 18, 0x1B, 0xFF
+
+crtc_table:
+        .byte   0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F, 0x00, 0x4F, 0x0D, 0x0E, 0x00
+        .byte   0x00, 0x00, 0x00, 0x9C, 0x0E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF
 
         # AL to the setup register DX
 setup_write:
@@ -882,27 +1128,27 @@ cmos_read:
         in      al, 0x71
         ret
 
-        # AL = mode of channel 2, CX = bytes
-dma_2:  out     0x0B, al
+        # AL = mode of channel 3, CX = bytes
+dma_3:  out     0x0B, al
         out     0x0C, al
         mov     al, BUFFER & 0xFF
-        out     0x04, al
+        out     0x06, al
         mov     al, BUFFER >> 8
-        out     0x04, al
+        out     0x06, al
         xor     al, al
-        out     0x81, al
+        out     0x82, al
         mov     al, 7 - 1
-        out     0x05, al
+        out     0x07, al
         xor     al, al
-        out     0x05, al
-        mov     al, 0x02
+        out     0x07, al
+        mov     al, 0x03
         out     0x0A, al
         ret
 
 dma_wait:
         mov     cx, 2000
 1:      in      al, 0x08
-        test    al, 0x04
+        test    al, 0x08
         loopz   1b
         jz      1f
         ret

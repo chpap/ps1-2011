@@ -4,11 +4,13 @@
 //
 // IBM PS/1 Model 2011. This file holds what the FPGA board has to provide in place of the
 // crystals and the power supply, and joins the parts of the system board: sb1 memory, sb2
-// processor, sb3 keyboard and mouse, sb4 system I/O, and sb5 clock, serial and parallel
-// ports.
+// processor, sb3 keyboard and mouse, sb4 system I/O, sb5 clock, serial and parallel ports,
+// sb6 video, and sb7 diskette.
 //
 //   clock      20 MHz: CLK of the 80286, which runs at 10 MHz. All of the
 //              system board uses it
+//   dot_clock  28.369 or 25 MHz, for the picture. The real ones are 28.322 and 25.175 MHz,
+//              and monitors do not mind
 //   pwr_good   POWER GOOD from the power supply; pressing CPU RESET drops it,
 //              like switching the machine off and on again
 //
@@ -21,9 +23,16 @@
 // lines there: CTS, DSR and DCD are always on. The parallel port has no connector, and
 // its lines read as if no cable were in it.
 //
-// Not here yet: the VGA, the diskette and fixed disk controllers, the audio card and the
-// adapter card unit. Their interrupts and DMA requests are tied off, reads from them
-// return FF, and writes to them do nothing.
+// The picture is on the VGA connector, with the four high bits of each color. The two
+// diskette drives are images on the SD card, which scripts/make_sd_image.sh makes. The card
+// is read once at the start, and may change while the PC runs: see sd_diskette.sv.
+//
+// Not here yet: the fixed disk controller, the audio card and the adapter card unit. Their
+// interrupts and DMA requests are tied off, reads from them return FF, and writes to them do
+// nothing.
+//
+// Block RAM: the ROM and the video memory take 64 each of the 135 in the A7-100T. The
+// A7-50T has 75, so it has to do without the video: VIDEO = 0.
 //
 // RAM is in the DDR2 of the board, 2.5 MB of it, through the memory controller that
 // scripts/create_mig.tcl makes in Vivado.
@@ -46,13 +55,22 @@ module nexys_a7_top #(
     // The RAM card in J5, in KB: 0, 512 or 2048. The board itself has 512 KB
     parameter   RAM_CARD_KB     = 2048,
 
+    // 0 = no VGA. The BIOS then beeps and goes on without it
+    parameter   VIDEO           = 1,
+
     // Crystal of the clock/calendar. The benches raise it.
-    parameter   RTC_XTAL_HZ     = 32_768
+    parameter   RTC_XTAL_HZ     = 32_768,
+
+    // Diskette: clocks between bytes, for each step of the head, and in a millisecond of the
+    // SD card's delays. The benches shorten them.
+    parameter   DISKETTE_BYTE_CLOCKS    = 160,
+    parameter   DISKETTE_STEP_CLOCKS    = 20_000,
+    parameter   SD_CLOCKS_PER_MS        = 20_000
 ) (
     input   wire            CLK100MHZ,
     input   wire            CPU_RESETN,     // red button, low when pressed
 
-    output  wire    [3:0]   LED,
+    output  wire    [5:0]   LED,
 
     // Seven segment display: the POST code
     output  wire            CA, CB, CC, CD, CE, CF, CG, DP,
@@ -65,6 +83,19 @@ module nexys_a7_top #(
     // Pmod JA, pins 1 and 3: the mouse
     inout   wire            MOUSE_DATA,
     inout   wire            MOUSE_CLK,
+
+    // VGA connector
+    output  wire    [3:0]   VGA_R,
+    output  wire    [3:0]   VGA_G,
+    output  wire    [3:0]   VGA_B,
+    output  wire            VGA_HS,
+    output  wire            VGA_VS,
+
+    // SD card, in SPI mode
+    output  wire            SD_RESET,           // 1 = the card has no power
+    output  wire            SD_SCK,
+    output  wire            SD_CMD,             // to the card
+    inout   wire    [3:0]   SD_DAT,             // [0] from the card, [3] card select
 
     // DDR2 memory
     inout   wire    [15:0]  ddr2_dq,
@@ -94,7 +125,8 @@ module nexys_a7_top #(
     localparam  CLOCK_HZ = 20_000_000;
 
     //
-    // 100 MHz -> 20 MHz, and 200 MHz for the DDR2 controller
+    // 100 MHz -> 20 MHz, 200 MHz for the DDR2 controller, and two for the picture. Only
+    // CLKOUT0 can divide by a fraction.
     //
     wire            clkfb_out;
     wire            clkfb;
@@ -102,26 +134,32 @@ module nexys_a7_top #(
     wire            clock;
     wire            clock_200_mmcm;
     wire            clock_200;
+    wire            clock_28_mmcm;
+    wire            clock_25_mmcm;
+    wire            dot_clock;
+    wire    [1:0]   dot_clock_select;
     wire            locked;
 
     MMCME2_BASE #(
         .CLKIN1_PERIOD      (10.0),
         .DIVCLK_DIVIDE      (1),
         .CLKFBOUT_MULT_F    (10.0),         // VCO at 1000 MHz
-        .CLKOUT0_DIVIDE_F   (50.0),
-        .CLKOUT1_DIVIDE     (5)
+        .CLKOUT0_DIVIDE_F   (35.25),
+        .CLKOUT1_DIVIDE     (5),
+        .CLKOUT2_DIVIDE     (40),
+        .CLKOUT3_DIVIDE     (50)
     ) u_mmcm (
         .CLKIN1     (CLK100MHZ),
         .CLKFBIN    (clkfb),
         .CLKFBOUT   (clkfb_out),
         .CLKFBOUTB  (),
-        .CLKOUT0    (clock_mmcm),
+        .CLKOUT0    (clock_28_mmcm),
         .CLKOUT0B   (),
         .CLKOUT1    (clock_200_mmcm),
         .CLKOUT1B   (),
-        .CLKOUT2    (),
+        .CLKOUT2    (clock_25_mmcm),
         .CLKOUT2B   (),
-        .CLKOUT3    (),
+        .CLKOUT3    (clock_mmcm),
         .CLKOUT3B   (),
         .CLKOUT4    (),
         .CLKOUT5    (),
@@ -134,6 +172,9 @@ module nexys_a7_top #(
     BUFG u_bufg_fb      (.I(clkfb_out),  .O(clkfb));
     BUFG u_bufg_clock   (.I(clock_mmcm), .O(clock));
     BUFG u_bufg_200     (.I(clock_200_mmcm), .O(clock_200));
+
+    BUFGMUX u_bufg_dot  (.I0(clock_25_mmcm), .I1(clock_28_mmcm), .S(dot_clock_select == 2'd1),
+                         .O(dot_clock));
 
 
     //
@@ -239,6 +280,10 @@ module nexys_a7_top #(
     wire            sb4_sd_oe;
     wire    [7:0]   sb5_sd;
     wire            sb5_sd_oe;
+    wire    [7:0]   sb6_sd;
+    wire            sb6_sd_oe;
+    wire    [7:0]   sb7_sd;
+    wire            sb7_sd_oe;
 
     wire    [23:0]  sa      = aen ? dma_sa : cpu_sa;
     wire            sbhe_n  = aen ? dma_sbhe_n : cpu_sbhe_n;
@@ -264,13 +309,16 @@ module nexys_a7_top #(
                                   sb3_sd_oe  ? {8'hFF, sb3_sd} :
                                   sb4_sd_oe  ? {8'hFF, sb4_sd} :
                                   sb5_sd_oe  ? {8'hFF, sb5_sd} :
+                                  sb6_sd_oe  ? {8'hFF, sb6_sd} :
+                                  sb7_sd_oe  ? {8'hFF, sb7_sd} :
                                   slot_sd_oe ? slot_sd : 16'hFFFF;
     wire    [15:0]  sd          = ~aen & (~memw_n | ~iow_n) ? cpu_sd :
                                   dma_odd & sb1_sd_oe ? {sb1_sd[15:8], sb1_sd[15:8]} : read_sd;
 
     // Data that memory gets
+    wire    [15:0]  dma_sd      = sb7_sd_oe ? {8'hFF, sb7_sd} : slot_sd;
     wire    [15:0]  write_sd    = ~aen    ? cpu_sd :
-                                  dma_odd ? {slot_sd[7:0], slot_sd[7:0]} : slot_sd;
+                                  dma_odd ? {dma_sd[7:0], dma_sd[7:0]} : dma_sd;
 
 
     //
@@ -417,7 +465,7 @@ module nexys_a7_top #(
     //
     // sb2: processor and bus control
     //
-    // The RAM and ROM of the board have 16 bits. All I/O so far has 8, and so does an
+    // The RAM and ROM of the board have 16 bits. All I/O and the video have 8, and so does an
     // address with nothing there, as no card pulls MEM CS16 or I/O CS16.
     //
     wire            memory_cycle = ~cpu_memr_n | ~cpu_memw_n;
@@ -511,21 +559,26 @@ module nexys_a7_top #(
     wire            rtc_irq;
     wire            serial_irq;
     wire            parallel_irq;
+    wire            diskette_irq;
+    wire            diskette_drq;
+    wire            video_irq;
+    wire            vga_setup_n;
     wire    [7:0]   post_code;
 
     sb4 u_sb4 (
         .clock          (clock),
         .reset          (reset),
 
-        .irq            ({3'b000, mouse_irq, 3'b000, rtc_irq,
-                          parallel_irq, 2'b00, serial_irq, 2'b00, keyboard_irq, 1'b0}),
+        .irq            ({3'b000, mouse_irq, 2'b00, video_irq, rtc_irq,
+                          parallel_irq, diskette_irq, 1'b0, serial_irq,
+                          2'b00, keyboard_irq, 1'b0}),
         .inta_n         (inta_n),
         .intr           (intr),
 
         .hold           (hold),
         .hlda           (hlda),
         .io_ch_rdy      (io_ch_rdy & ram_ready),
-        .drq            (slot_drq),
+        .drq            (slot_drq | {5'b00000, diskette_drq, 2'b00}),
         .dack_n         (dack_n),
         .tc             (tc),
         .aen            (aen),
@@ -560,6 +613,8 @@ module nexys_a7_top #(
         .parallel_on        (parallel_on),
         .parallel_select    (parallel_select),
         .parallel_extended  (parallel_extended),
+
+        .vga_setup_n    (vga_setup_n),
 
         .card_selected  (1'b0),                 // no fixed disk controller
 
@@ -629,6 +684,170 @@ module nexys_a7_top #(
 
 
     //
+    // sb6: video
+    //
+    generate
+        if (VIDEO != 0) begin : video
+            wire    [5:0]   red;
+            wire    [5:0]   green;
+            wire    [5:0]   blue;
+
+            sb6 u_sb6 (
+                .clock          (clock),
+                .reset          (reset),
+
+                .sa             (sa),
+                .aen            (aen),
+                .memr_n         (memr_n),
+                .memw_n         (memw_n),
+                .ior_n          (cpu_ior_n),
+                .iow_n          (cpu_iow_n),
+                .setup_n        (vga_setup_n),
+                .sd_in          (write_sd[7:0]),
+                .sd_out         (sb6_sd),
+                .sd_oe          (sb6_sd_oe),
+                .irq            (video_irq),
+
+                .dot_clock      (dot_clock),
+                .clock_select   (dot_clock_select),
+
+                .red            (red),
+                .green          (green),
+                .blue           (blue),
+                .hsync          (VGA_HS),
+                .vsync          (VGA_VS)
+            );
+
+            assign  VGA_R = red[5:2];
+            assign  VGA_G = green[5:2];
+            assign  VGA_B = blue[5:2];
+        end
+        else begin : no_video
+            assign  sb6_sd           = 8'hFF;
+            assign  sb6_sd_oe        = 1'b0;
+            assign  video_irq        = 1'b0;
+            assign  dot_clock_select = 2'd0;
+            assign  VGA_R            = 4'd0;
+            assign  VGA_G            = 4'd0;
+            assign  VGA_B            = 4'd0;
+            assign  VGA_HS           = 1'b1;
+            assign  VGA_VS           = 1'b1;
+        end
+    endgenerate
+
+
+    //
+    // sb7: diskette, with two drives on the SD card
+    //
+    wire    [1:0]   diskette_select_n;
+    wire            diskette_step_n;
+    wire            diskette_direction_n;
+    wire            diskette_head_1_n;
+    wire            diskette_track_0_n;
+    wire            diskette_protect_n;
+    wire            diskette_change_n;
+    wire    [6:0]   diskette_track;
+    wire    [7:0]   diskette_sectors;
+    wire            diskette_start;
+    wire            diskette_write;
+    wire    [7:0]   diskette_sector;
+    wire            diskette_busy;
+    wire            diskette_done;
+    wire            diskette_error;
+    wire    [8:0]   buffer_address;
+    wire    [7:0]   buffer_wdata;
+    wire            buffer_write;
+    wire    [7:0]   buffer_rdata;
+
+    sb7 #(
+        .BYTE_CLOCKS    (DISKETTE_BYTE_CLOCKS),
+        .STEP_CLOCKS    (DISKETTE_STEP_CLOCKS)
+    ) u_sb7 (
+        .clock                  (clock),
+        .reset                  (reset),
+
+        .sa                     (sa[9:0]),
+        .aen                    (aen),
+        .ior_n                  (ior_n),
+        .iow_n                  (iow_n),
+        .sd_in                  (sd[7:0]),
+        .sd_out                 (sb7_sd),
+        .sd_oe                  (sb7_sd_oe),
+        .irq                    (diskette_irq),
+        .drq                    (diskette_drq),
+        .dack_n                 (dack_n[2]),
+        .tc                     (tc),
+
+        .drive_select_n         (diskette_select_n),
+        .step_n                 (diskette_step_n),
+        .direction_n            (diskette_direction_n),
+        .head_1_select_n        (diskette_head_1_n),
+        .track_0_n              (diskette_track_0_n),
+        .write_protect_n        (diskette_protect_n),
+        .diskette_change_n      (diskette_change_n),
+        .drive_2_installed_n    (1'b0),
+
+        .track                  (diskette_track),
+        .sectors                (diskette_sectors),
+        .start                  (diskette_start),
+        .write_sector           (diskette_write),
+        .sector                 (diskette_sector),
+        .busy                   (diskette_busy),
+        .done                   (diskette_done),
+        .error                  (diskette_error),
+        .buffer_address         (buffer_address),
+        .buffer_wdata           (buffer_wdata),
+        .buffer_write           (buffer_write),
+        .buffer_rdata           (buffer_rdata)
+    );
+
+    // The reset is the FPGA's own, so that resetting the PC does not cut a write short
+    logic   [3:0]   sd_reset = 4'hF;
+    wire            sd_ready;
+
+    always_ff @(posedge clock)
+        sd_reset <= {sd_reset[2:0], ~locked_sync[1]};
+
+    sd_diskette #(
+        .CLOCKS_PER_MS  (SD_CLOCKS_PER_MS)
+    ) u_sd_diskette (
+        .clock              (clock),
+        .reset              (sd_reset[3]),
+
+        .drive_select_n     (diskette_select_n),
+        .step_n             (diskette_step_n),
+        .direction_n        (diskette_direction_n),
+        .select_head_1_n    (diskette_head_1_n),
+        .track_0_n          (diskette_track_0_n),
+        .write_protect_n    (diskette_protect_n),
+        .diskette_change_n  (diskette_change_n),
+
+        .track              (diskette_track),
+        .sectors            (diskette_sectors),
+        .start              (diskette_start),
+        .write_sector       (diskette_write),
+        .sector             (diskette_sector),
+        .busy               (diskette_busy),
+        .done               (diskette_done),
+        .error              (diskette_error),
+        .buffer_address     (buffer_address),
+        .buffer_wdata       (buffer_wdata),
+        .buffer_write       (buffer_write),
+        .buffer_rdata       (buffer_rdata),
+
+        .ready              (sd_ready),
+
+        .sd_power_n         (SD_RESET),
+        .sd_sck             (SD_SCK),
+        .sd_cs_n            (SD_DAT[3]),
+        .sd_mosi            (SD_CMD),
+        .sd_miso            (SD_DAT[0])
+    );
+
+    assign  SD_DAT[2:0] = 3'bzzz;
+
+
+    //
     // Speaker. The filter of the board pulls AUD_PWM up, so it is only ever pulled
     // low.
     //
@@ -679,6 +898,8 @@ module nexys_a7_top #(
     //   1   the 80286 is halted
     //   2   blinks at about 0.6 Hz, counted from clock
     //   3   blinks while the 80286 runs bus cycles, counted from ALE
+    //   4   an SD card with diskettes is in the slot
+    //   5   a diskette drive is selected
     //
     logic   [24:0]  blink_count = 25'd0;
     logic   [20:0]  ale_count = 21'd0;
@@ -689,7 +910,7 @@ module nexys_a7_top #(
             ale_count <= ale_count + 1'b1;
     end
 
-    assign  LED = {ale_count[20], blink_count[24], halted, pwr_good};
+    assign  LED = {~&diskette_select_n, sd_ready, ale_count[20], blink_count[24], halted, pwr_good};
 
 endmodule
 
