@@ -22,15 +22,15 @@ set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_false_path -from [get_ports { CPU_RESETN PS2_CLK PS2_DATA MOUSE_CLK MOUSE_DATA UART_TXD_IN SD_DAT[0] }]
 set_false_path -to [get_ports { LED[*] CA CB CC CD CE CF CG DP AN[*] AUD_PWM AUD_SD PS2_CLK PS2_DATA MOUSE_CLK MOUSE_DATA UART_RXD_OUT SD_RESET SD_SCK SD_CMD SD_DAT[3] VGA_R[*] VGA_G[*] VGA_B[*] VGA_HS VGA_VS }]
 
-## The system board at 20 MHz and the DDR2 controller at 81 MHz hand requests over with
-## a toggle, which takes at least two clocks to act. The data beside it must be there
-## by then.
-set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins u_mmcm/CLKOUT3]] -to [get_clocks -of_objects [get_nets ui_clk]] 10.0
-set_max_delay -datapath_only -from [get_clocks -of_objects [get_nets ui_clk]] -to [get_clocks -of_objects [get_pins u_mmcm/CLKOUT3]] 10.0
-
 ## Clock signal
 set_property -dict { PACKAGE_PIN E3    IOSTANDARD LVCMOS33 } [get_ports { CLK100MHZ }]; #IO_L12P_T1_MRCC_35 Sch=clk100mhz
 create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports {CLK100MHZ}];
+
+## The system board at 20 MHz and the DDR2 controller at 81 MHz hand requests over with
+## a toggle, which takes at least two clocks to act. The data beside it must be there
+## by then. These come after create_clock, as before it there are no clocks to find.
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_pins u_mmcm/CLKOUT3]] -to [get_clocks -of_objects [get_nets ui_clk]] 10.0
+set_max_delay -datapath_only -from [get_clocks -of_objects [get_nets ui_clk]] -to [get_clocks -of_objects [get_pins u_mmcm/CLKOUT3]] 10.0
 
 
 ##Switches

@@ -6,8 +6,11 @@
 // address one clock later, so the address must be there one clock before the data
 // is needed.
 //
-// MEM_FILE is a $readmemh file with one 16-bit word per line, made by
-// scripts/rom_to_mem.sh. If it is empty every word reads FFFF, like an empty
+// The block RAM is 32K deep and four words wide. As 128K x 16 Vivado cascades pairs of
+// blocks, and stops at place_design: DRC REQP-1962, ADDR15 is not the same on both.
+//
+// MEM_FILE is a $readmemh file with four 16-bit words per line, the first one at the
+// right, made by scripts/rom_to_mem.sh. If it is empty every word reads FFFF, like an empty
 // socket with pull-ups.
 //
 
@@ -23,21 +26,27 @@ module rom128kx16 #(
 );
 
     (* rom_style = "block" *)
-    logic   [15:0]  mem [0:131071];
+    logic   [63:0]  mem [0:32767];
+
+    logic   [63:0]  words;
+    logic   [1:0]   word;
 
     initial begin
         if (MEM_FILE != "")
             $readmemh(MEM_FILE, mem);
         else
             // Two loops, as synthesis tools stop at long ones
-            for (int i = 0; i < 512; i++)
+            for (int i = 0; i < 128; i++)
                 for (int j = 0; j < 256; j++)
-                    mem[256*i + j] = 16'hFFFF;
+                    mem[256*i + j] = 64'hFFFF_FFFF_FFFF_FFFF;
     end
 
-    always_ff @(posedge clock)
-        d <= mem[a];
+    always_ff @(posedge clock) begin
+        words <= mem[a[16:2]];
+        word  <= a[1:0];
+    end
 
+    assign  d    = words[16*word +: 16];
     assign  d_oe = ~ce_n & ~oe_n;
 
 endmodule
