@@ -6,7 +6,7 @@
 // and the BIOS of 12/01/89, addresses in F000. There is no schematic, so the parts have
 // the numbers of the ps2-25 repository, whose Model 25 286 has nearly the same design.
 //
-//   U8      80286-10    SPK286 with 80286 pins               spk286_native
+//   U8      80286-10    SPK286 with 80286 pins               spk286_native, in rtl/misc
 //   U2, U7  VL82C304    ready and reset                      i82284
 //                       bus commands                         i82288
 //                       address latch                        ls373
